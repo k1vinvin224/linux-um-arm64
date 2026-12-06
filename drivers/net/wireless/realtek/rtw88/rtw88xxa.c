@@ -1275,7 +1275,13 @@ u32 rtw88xxa_phy_read_rf(struct rtw_dev *rtwdev,
 
 	rtw_write32_mask(rtwdev, REG_HSSI_READ, MASKBYTE0, addr);
 
+	/*
+	 * Upstream only delays for the 8821A or a CUT_C part, but this 8812AU
+	 * needs it too: without it the following HSSI access starts while the
+	 * 3-wire engine is still busy and the register read never completes.
+	 */
 	if (chip->id == RTW_CHIP_TYPE_8821A ||
+	    chip->id == RTW_CHIP_TYPE_8812A ||
 	    hal->cut_version == RTW_CHIP_VER_CUT_C)
 		udelay(20);
 

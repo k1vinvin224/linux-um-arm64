@@ -7,7 +7,9 @@
 
 #define RTK_TX_MAX_AGG_NUM_MASK		0x1f
 
-#define RTW_TX_PROBE_TIMEOUT		msecs_to_jiffies(500)
+/* 500 ms is too short when the TX report has to come back through USB/IP;
+ * the queue was being purged before the firmware's report arrived. */
+#define RTW_TX_PROBE_TIMEOUT		msecs_to_jiffies(2500)
 
 struct rtw_tx_desc {
 	__le32 w0;

@@ -22,6 +22,14 @@ MODULE_PARM_DESC(switch_usb_mode,
 
 #define RTW_USB_MAX_RXQ_LEN	512
 
+/*
+ * Upstream uses 500/1000 ms, which assumes a local host controller. Under UML
+ * the adapter arrives through USB/IP over slirp, and a control transfer during
+ * probe can take longer than that without the device being gone; the link then
+ * reports -ETIMEDOUT and probe continues with a stale register value.
+ */
+#define RTW_USB_CTRL_TIMEOUT	5000
+
 struct rtw_usb_txcb {
 	struct rtw_dev *rtwdev;
 	struct sk_buff_head tx_ack_queue;
@@ -62,7 +70,7 @@ static void rtw_usb_reg_sec(struct rtw_dev *rtwdev, u32 addr, __le32 *data)
 
 	status = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
 				 RTW_USB_CMD_REQ, RTW_USB_CMD_WRITE,
-				 t_reg, 0, data, t_len, 500);
+				 t_reg, 0, data, t_len, RTW_USB_CTRL_TIMEOUT);
 
 	if (status != t_len && status != -ENODEV)
 		rtw_err(rtwdev, "%s: reg 0x%x, usb write %u fail, status: %d\n",
@@ -89,7 +97,7 @@ static u32 rtw_usb_read(struct rtw_dev *rtwdev, u32 addr, u16 len)
 
 	ret = usb_control_msg(udev, usb_rcvctrlpipe(udev, 0),
 			      RTW_USB_CMD_REQ, RTW_USB_CMD_READ, addr,
-			      RTW_USB_VENQT_CMD_IDX, data, len, 1000);
+			      RTW_USB_VENQT_CMD_IDX, data, len, RTW_USB_CTRL_TIMEOUT);
 	if (ret < 0 && ret != -ENODEV && count++ < 4)
 		rtw_err(rtwdev, "read register 0x%x failed with %d\n",
 			addr, ret);
@@ -139,7 +147,7 @@ static void rtw_usb_write(struct rtw_dev *rtwdev, u32 addr, u32 val, int len)
 
 	ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
 			      RTW_USB_CMD_REQ, RTW_USB_CMD_WRITE,
-			      addr, 0, data, len, 500);
+			      addr, 0, data, len, RTW_USB_CTRL_TIMEOUT);
 	if (ret < 0 && ret != -ENODEV && count++ < 4)
 		rtw_err(rtwdev, "write register 0x%x failed with %d\n",
 			addr, ret);
@@ -202,7 +210,7 @@ static void rtw_usb_write_firmware_page(struct rtw_dev *rtwdev, u32 page,
 
 		ret = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
 				      RTW_USB_CMD_REQ, RTW_USB_CMD_WRITE,
-				      addr, 0, buf, n, 500);
+				      addr, 0, buf, n, RTW_USB_CTRL_TIMEOUT);
 		if (ret != n) {
 			if (ret != -ENODEV)
 				rtw_err(rtwdev,
