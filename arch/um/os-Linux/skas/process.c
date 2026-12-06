@@ -513,8 +513,8 @@ __uml_setup("stub_exe=", uml_stub_exe_setup,
 "    only inside an app: it was described here as a property of the\n"
 "    untrusted_app SELinux domain, but on Android 16 a plain adb shell fails\n"
 "    the same way, so treat it as the rule on that platform rather than as an\n"
-"    app sandbox restriction. Without this argument the guest dies before it\n"
-"    prints its version, because the stub is exec'd before anything else runs.\n"
+"    app sandbox restriction. Without this argument an Android build writes\n"
+"    the embedded stub to a file beside the running kernel and execs that.\n"
 "\n"
 "    Point this at a copy of arch/um/kernel/skas/stub_exe -- inside an app,\n"
 "    one shipped in the native library directory, which is the only place an\n"
@@ -539,6 +539,7 @@ static int __init init_stub_exe_fd(void)
 		return 0;
 	}
 
+#ifndef __ANDROID__
 	stub_exe_fd = memfd_create("uml-userspace",
 				   MFD_EXEC | MFD_CLOEXEC | MFD_ALLOW_SEALING);
 
@@ -547,32 +548,71 @@ static int __init init_stub_exe_fd(void)
 	 * memfd_create flags with EINVAL -- and on those a memfd is executable
 	 * anyway, since MFD_EXEC was introduced precisely to make that default
 	 * something a process could opt out of. Retry without it.
-	 *
-	 * Worth the retry rather than accepting the temporary-file fallback:
-	 * that path needs a tmpdir that permits execution, and on Android the
-	 * obvious candidate is /tmp, which is tmpfs and whose SELinux label the
-	 * shell domain may not be allowed to execute from. The memfd works
-	 * there today; a file on disk is one policy decision away from not.
 	 */
 	if (stub_exe_fd < 0 && errno == EINVAL)
 		stub_exe_fd = memfd_create("uml-userspace",
 					   MFD_CLOEXEC | MFD_ALLOW_SEALING);
+#else
+	/*
+	 * Android refuses to exec a memfd, inside an app and from an adb shell
+	 * alike, so skip it and materialise the embedded stub as a file. The
+	 * bytes go in while the file is RW and it is switched to RX before
+	 * exec, so it is never writable and executable at once.
+	 *
+	 * The directory holding the running kernel is executable by
+	 * construction; TMPDIR is the fallback for kernels installed
+	 * read-only. If neither works the user can still pass stub_exe=.
+	 */
+	stub_exe_fd = -1;
+	errno = EOPNOTSUPP;
+#endif
 
 	if (stub_exe_fd < 0) {
-		printk(UM_KERN_INFO "Could not create executable memfd, using temporary file!");
+		char exedir[4096];
+		const char *dirs[2] = { tempdir, NULL };
+		ssize_t len;
+		int i;
 
-		tmpfile = malloc(strlen(tempdir) +
-				  strlen(STUB_EXE_NAME_TEMPLATE) + 1);
-		if (tmpfile == NULL)
-			panic("Failed to allocate memory for stub binary name");
+		len = readlink("/proc/self/exe", exedir, sizeof(exedir) - 1);
+		if (len > 0) {
+			char *p, *last = NULL;
 
-		strcpy(tmpfile, tempdir);
-		strcat(tmpfile, STUB_EXE_NAME_TEMPLATE);
+			exedir[len] = '\0';
+			for (p = exedir; *p; p++)
+				if (*p == '/')
+					last = p;
+			if (last) {
+				*last = '\0';
+				dirs[0] = exedir;
+				dirs[1] = tempdir;
+			}
+		}
 
-		stub_exe_fd = mkstemp(tmpfile);
+		for (i = 0; i < 2; i++) {
+			if (!dirs[i])
+				continue;
+
+			tmpfile = malloc(strlen(dirs[i]) +
+					 strlen(STUB_EXE_NAME_TEMPLATE) + 1);
+			if (tmpfile == NULL)
+				panic("Failed to allocate memory for stub binary name");
+
+			strcpy(tmpfile, dirs[i]);
+			strcat(tmpfile, STUB_EXE_NAME_TEMPLATE);
+
+			stub_exe_fd = mkstemp(tmpfile);
+			if (stub_exe_fd >= 0)
+				break;
+
+			free(tmpfile);
+			tmpfile = NULL;
+		}
+
 		if (stub_exe_fd < 0)
 			panic("Could not create temporary file for stub binary: %d",
 			      -errno);
+
+		printk(UM_KERN_INFO "Stub binary written to %s\n", tmpfile);
 	}
 
 	while (written < stub_exe_end - stub_exe_start) {
