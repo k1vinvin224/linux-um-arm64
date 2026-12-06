@@ -1,0 +1,152 @@
+#!/bin/sh
+# Keep the USB WiFi adapter attached and wlan0 associated. Runs forever so a
+# USB reset (device re-enumeration) is recovered: the host launcher notices
+# usbipd exit, re-requests the device (Android pops the permission dialog
+# again) and this loop re-attaches, re-runs wpa_supplicant and lets networkd
+# do DHCP again. Started by umarm-auto.service when the cmdline has
+# umarm.wifi=1.
+PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+
+log() { echo "umarm-auto: $*" > /dev/console; }
+
+dump() {
+	log "--- vhci status ---"
+	cat /sys/devices/platform/vhci_hcd.0/status > /dev/console 2>&1
+	log "--- usb/wifi dmesg ---"
+	dmesg 2>/dev/null | grep -iE 'usb|vhci|rtw88|firmware' |
+		tail -n 15 > /dev/console 2>&1
+}
+
+setup_share() {
+	mkdir -p /run/umarm-share
+	if ! grep -qs ' /run/umarm-share ' /proc/mounts; then
+		mount -t hostfs none /run/umarm-share 2>/dev/null || true
+	fi
+	if [ -f /run/umarm-share/wpa_supplicant.conf ]; then
+		install -m 600 /run/umarm-share/wpa_supplicant.conf \
+			/etc/wpa_supplicant/wpa_supplicant.conf
+		log "installed wpa credentials from host share"
+	fi
+	# Debian's default ctrl_interface names GROUP=netdev, which this image does
+	# not have; wpa_supplicant refuses to start until that is replaced.
+	mkdir -p /run/wpa_supplicant
+	if [ -f /etc/wpa_supplicant/wpa_supplicant.conf ] &&
+	   grep -q '^ctrl_interface=.*GROUP=' /etc/wpa_supplicant/wpa_supplicant.conf; then
+		sed -i 's|^ctrl_interface=.*|ctrl_interface=/run/wpa_supplicant|' \
+			/etc/wpa_supplicant/wpa_supplicant.conf
+	fi
+}
+
+wlan_iface() {
+	for d in /sys/class/net/*; do
+		if [ -e "$d/phy80211" ]; then
+			echo "${d##*/}"
+			return 0
+		fi
+	done
+	return 1
+}
+
+# wait_wlan SECONDS -- print the wireless netdev once it exists.
+wait_wlan() {
+	i=0
+	while [ "$i" -lt $(($1 * 2)) ]; do
+		w=$(wlan_iface) && { echo "$w"; return 0; }
+		sleep 0.5
+		i=$((i + 1))
+	done
+	return 1
+}
+
+ensure_wpa() {
+	pkill -x wpa_supplicant 2>/dev/null || true
+	sleep 1
+	wpa_supplicant -B -f /root/wpa.log -i "$1" \
+		-c /etc/wpa_supplicant/wpa_supplicant.conf 2>/dev/null || return 1
+	sleep 1
+	pgrep -x wpa_supplicant >/dev/null
+}
+
+setup_share
+log "wifi watchdog started"
+
+while :; do
+	w=$(wlan_iface)
+	if [ -z "$w" ]; then
+		# usbip-attach rides vec0; the host side may still be re-requesting
+		# the device after a reset, so a failure here is normal.
+		if usbip-attach 2>/dev/null; then
+			w=$(wait_wlan 60) || { sleep 1; continue; }
+			log "$w attached"
+			# cfg80211's boot-time regulatory.db load runs before the
+			# rootfs is mounted; retry now that it is.
+			iw reg set CN 2>/dev/null || true
+		else
+			sleep 1
+			continue
+		fi
+	fi
+
+	# Keep udev's wlx<mac> name from stealing the 20-wlan0.network match.
+	if [ "$w" != wlan0 ] && [ ! -e /sys/class/net/wlan0 ]; then
+		ip link set "$w" down 2>/dev/null || true
+		if ip link set "$w" name wlan0 2>/dev/null; then
+			w=wlan0
+			log "renamed to wlan0"
+		fi
+	fi
+
+	if [ ! -f /etc/wpa_supplicant/wpa_supplicant.conf ]; then
+		if [ "$state" != nocreds ]; then
+			log "$w is present but there is no wpa_supplicant.conf"
+			state=nocreds
+		fi
+		sleep 5
+		continue
+	fi
+
+	if ! iw dev "$w" link 2>/dev/null | grep -q '^Connected'; then
+		if ! ensure_wpa "$w"; then
+			log "wpa_supplicant failed to start"
+			dump
+			sleep 2
+			continue
+		fi
+		gone=0
+		i=0
+		while [ "$i" -lt 60 ]; do
+			# The USB device may vanish mid-wait (reset); re-attach
+			# immediately instead of waiting out the association timeout.
+			if [ ! -e "/sys/class/net/$w" ]; then
+				gone=1
+				break
+			fi
+			iw dev "$w" link 2>/dev/null | grep -q '^Connected' && break
+			sleep 1
+			i=$((i + 1))
+		done
+		if [ "$gone" -eq 1 ]; then
+			sleep 1
+			continue
+		fi
+		if iw dev "$w" link 2>/dev/null | grep -q '^Connected'; then
+			log "$w associated"
+			state=connected
+			networkctl reconfigure "$w" 2>/dev/null || true
+			i=0
+			while [ "$i" -lt 30 ]; do
+				ip4=$(ip -4 -o addr show dev "$w" 2>/dev/null |
+					awk '{print $4}' | head -n 1)
+				if [ -n "$ip4" ]; then
+					log "$w got IPv4 $ip4"
+					break
+				fi
+				sleep 1
+				i=$((i + 1))
+			done
+		else
+			log "$w did not associate"
+		fi
+	fi
+	sleep 2
+done

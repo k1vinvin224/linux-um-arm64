@@ -1,0 +1,18 @@
+[Unit]
+Description=Attach USB WiFi adapter and bring up wlan0
+ConditionKernelCommandLine=umarm.wifi=1
+After=systemd-networkd.service
+Wants=systemd-networkd.service
+
+[Service]
+# A long-running watchdog: it keeps the adapter attached and wlan0 associated,
+# and recovers after the USB device re-enumerates.
+Type=simple
+ExecStart=/usr/local/sbin/umarm-auto
+Restart=always
+RestartSec=5
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

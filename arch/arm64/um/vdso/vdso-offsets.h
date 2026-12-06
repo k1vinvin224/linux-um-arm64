@@ -1,0 +1,1 @@
+#define um_vdso_offset___kernel_rt_sigreturn	0x00000000000003bc
