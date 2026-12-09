@@ -134,6 +134,7 @@ fi
 # mounted; otherwise the boot-time request fails (-2) and is never retried.
 "$PREFIX/bin/bash" "$TREE/scripts/config" --file "$TREE/.config" \
 	-e STATIC_LINK -e UML_NET_VECTOR \
+	-e NEW_LEDS -e LEDS_CLASS \
 	-e CFG80211_REQUIRE_SIGNED_REGDB \
 	-e EXTRA_FIRMWARE \
 	--set-str EXTRA_FIRMWARE 'regulatory.db regulatory.db.p7s' \

@@ -1,3 +1,8 @@
 # Compiled probes and build output; the sources next to them are what matters.
 probe/*
 !probe/*.c
+
+# Debootstrap staging tree used by harness/mk-minimal-image.sh (thousands of
+# files, rebuilt on demand); the image itself and the scripts that produce it
+# are what belong in git.
+rootfs-min/
