@@ -128,6 +128,15 @@ ARGS=(-C "$TREE" ARCH=um SUBARCH=arm64 LLVM=1
 
 if [ ! -f "$TREE/.config" ]; then
 	make "${ARGS[@]}" arm64_defconfig </dev/null
+	# Layer on the fragments that make this a phone kernel: SMP (ncpus=),
+	# 16 KB guest pages (Android 15+ hosts), and the USB-passthrough stack
+	# (vhci-hcd + rtw88). arm64_defconfig alone has none of these, so a
+	# fresh clone built without this step has no USB/IP and no WiFi.
+	"$PREFIX/bin/bash" "$TREE/scripts/kconfig/merge_config.sh" -m -O "$TREE" \
+		"$TREE/.config" \
+		"$TREE/tools/um-arm64/config/smp.config" \
+		"$TREE/tools/um-arm64/config/page16k.config" \
+		"$TREE/tools/um-arm64/config/usb-wifi.config"
 fi
 
 # regulatory.db is embedded so cfg80211 can load it before the rootfs is

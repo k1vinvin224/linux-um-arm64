@@ -28,9 +28,19 @@ usbip-attach goes into the guest image at /usr/local/sbin/usbip-attach
 
 ## Kernel config
 
-`../config/usb-wifi.config` (13 symbols incl. USBIP_VHCI_HCD, RTW88_8812AU,
-UML_IOMEM_EMULATION, UML_DMA_EMULATION), applied on top of
-`make ARCH=um SUBARCH=arm64 defconfig`.
+A fresh clone has no `.config`. Run
+
+    tools/um-arm64/harness/build-termux.sh
+
+on the phone: it generates one from `arm64_defconfig` and merges
+`config/smp.config`, `config/page16k.config` and `config/usb-wifi.config`,
+so the result has SMP, 16 KB guest pages, USBIP_VHCI_HCD and the rtw88 USB
+drivers built in. An existing `.config` is left alone (a hand-maintained
+one wins); delete it to get the reproducible default.
+
+`../config/usb-wifi.config` (13 symbols incl. USBIP_VHCI_HCD,
+RTW88_8812AU/8821AU, UML_IOMEM_EMULATION, UML_DMA_EMULATION) is applied on
+top of `make ARCH=um SUBARCH=arm64 defconfig`.
 
 ## Firmware
 
