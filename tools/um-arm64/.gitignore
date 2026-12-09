@@ -9,3 +9,7 @@ rootfs-min/
 
 # Binaries built on demand by harness/mk-minimal-image.sh (usbip-attach).
 build/
+
+# The rtw88 firmware is a *.bin and is caught by the top-level ignore, but the
+# guest image needs it and the whole point is to build from the tree alone.
+!guest/rtw8812a_fw.bin
