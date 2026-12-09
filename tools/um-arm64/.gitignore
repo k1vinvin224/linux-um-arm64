@@ -6,3 +6,6 @@ probe/*
 # files, rebuilt on demand); the image itself and the scripts that produce it
 # are what belong in git.
 rootfs-min/
+
+# Binaries built on demand by harness/mk-minimal-image.sh (usbip-attach).
+build/

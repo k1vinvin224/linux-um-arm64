@@ -22,14 +22,37 @@ GUEST=$TREE/tools/um-arm64/guest
 OUT=${1:-$HOME/uml/disk-minimal.img}
 WORK=${WORK:-$(cd "$HERE" && pwd)/../rootfs-min}
 MIRROR=${MIRROR:-http://mirrors.tuna.tsinghua.edu.cn/debian}
-REGDB=${REGDB:-$HOME/uml/regdb/lib/firmware}
+REGDB=${REGDB:-$GUEST}
 ATTACH=${ATTACH:-$HOME/.local/bin/usbip-attach-guest}
+BUILD=${BUILD:-$TREE/tools/um-arm64/build}
 
-[ -x "$ATTACH" ] || { echo "mk-minimal-image: usbip-attach binary not found: $ATTACH" >&2; exit 1; }
 for f in umarm-auto umarm-auto.service uml-exit.sh uml-console-getty.service \
-	10-vec0.network 20-wlan0.network rtw8812a_fw.bin; do
+	10-vec0.network 20-wlan0.network rtw8812a_fw.bin \
+	regulatory.db regulatory.db.p7s; do
 	[ -f "$GUEST/$f" ] || { echo "mk-minimal-image: missing $GUEST/$f" >&2; exit 1; }
 done
+
+# usbip-attach is a static guest binary; build it from the vendored source
+# when a prebuilt copy is not supplied. This keeps the image reproducible from
+# the repository alone (no ~/Podroid checkout, no leftover ~/.local/bin).
+if [ ! -x "$ATTACH" ]; then
+	if [ -z "${NDK:-}" ]; then
+		for c in /data/data/com.termux/files/usr/opt/android-ndk-* \
+		         /opt/android-ndk-* "${HOME}"/Android/Sdk/ndk/*; do
+			[ -x "$c/toolchains/llvm/prebuilt/linux-aarch64/bin/clang" ] && NDK=$c
+		done
+	fi
+	CLANG=${NDK:-}/toolchains/llvm/prebuilt/linux-aarch64/bin/clang
+	[ -x "$CLANG" ] || {
+		echo "mk-minimal-image: usbip-attach not supplied and no NDK found; set ATTACH= or NDK=" >&2
+		exit 1
+	}
+	mkdir -p "$BUILD"
+	ATTACH=$BUILD/usbip-attach-guest
+	echo "mk-minimal-image: building usbip-attach from usb/usbip-attach.c..."
+	"$CLANG" --target=aarch64-linux-android30 -static -O2 \
+		-o "$ATTACH" "$TREE/tools/um-arm64/usb/usbip-attach.c"
+fi
 command -v debootstrap proot mke2fs >/dev/null || {
 	echo "mk-minimal-image: apt install debootstrap proot e2fsprogs first" >&2; exit 1; }
 
@@ -56,9 +79,10 @@ install -m 755 "$GUEST/umarm-auto" "$WORK/usr/local/sbin/umarm-auto"
 install -m 755 "$ATTACH" "$WORK/usr/local/sbin/usbip-attach"
 install -m 644 "$GUEST/rtw8812a_fw.bin" "$WORK/usr/lib/firmware/rtw88/"
 # The kernel was built with CONFIG_CFG80211_REQUIRE_SIGNED_REGDB=y and the
-# upstream signing key; the debian regdb variant does not verify.
-install -m 644 "$REGDB/regulatory.db-upstream" "$WORK/usr/lib/firmware/regulatory.db"
-install -m 644 "$REGDB/regulatory.db.p7s-upstream" "$WORK/usr/lib/firmware/regulatory.db.p7s"
+# upstream signing key; the Debian variant does not verify. These are the
+# upstream files vendored in guest/, copied out of linux-firmware/regdb.
+install -m 644 "$REGDB/regulatory.db" "$WORK/usr/lib/firmware/regulatory.db"
+install -m 644 "$REGDB/regulatory.db.p7s" "$WORK/usr/lib/firmware/regulatory.db.p7s"
 
 # systemd units and enablement.
 install -m 644 "$GUEST/umarm-auto.service" "$WORK/etc/systemd/system/"
